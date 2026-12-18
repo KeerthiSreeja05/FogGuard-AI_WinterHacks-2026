@@ -1,0 +1,10 @@
+{
+  "description": "Helps road safety teams monitor fog, detect hazards, assess collision risk, and share trusted real-time warnings with connected vehicles.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
