@@ -24,6 +24,9 @@ from app.schemas.detection import (
     VideoProcessingResponse,
 )
 from app.services import fog_analyzer, hazard_service
+from app.services.cloudwatch_service import cloudwatch_service
+from app.services.iot_service import iot_service
+from app.services.s3_service import s3_service
 from app.services.yolo_detector import (
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_VIDEO_EXTENSIONS,
@@ -63,6 +66,8 @@ def _new_session_id() -> str:
 async def _broadcast_events(events: list[tuple[str, dict]]) -> None:
     for event_name, payload in events:
         await manager.broadcast_json(event_name, payload)
+        subtopic = "hazards/alerts" if event_name == "hazard_warning" else "hazards/events"
+        iot_service.publish_event(subtopic, event_name, payload)
 
 
 @router.get("/status", response_model=DetectionStatusResponse)
@@ -145,6 +150,26 @@ async def process_frame(
         await _broadcast_events(ws_events)
 
     annotated_b64 = yolo_detector.annotate_frame(frame_bgr, detections, fog_result)
+    if s3_service.enabled:
+        s3_service.upload_bytes(
+            raw,
+            category="uploaded-frames",
+            session_id=session_id,
+            filename=file.filename or "frame.jpg",
+            content_type=file.content_type or "image/jpeg",
+        )
+        s3_service.upload_data_url_jpeg(
+            annotated_b64,
+            session_id=session_id,
+            filename="annotated.jpg",
+        )
+    cloudwatch_service.record_detection_metrics(
+        mode="frame",
+        inference_ms=inference_ms,
+        detections_count=len(detections),
+        fog_score=fog_result.fog_score,
+        hazards_created=len(created_hazards),
+    )
     status_info = yolo_detector.get_status()
     height, width = frame_bgr.shape[:2]
 
@@ -383,20 +408,56 @@ async def process_video(
             f"Processed every {effective_stride} frame(s) up to {MAX_ANALYZED_FRAMES} frames on {status_info['device'].upper()}.",
         ]
 
-        await manager.broadcast_json(
-            "detection_completed",
-            {
-                "session_id": session_id,
-                "filename": file.filename or "uploaded-video",
-                "frames_processed": frames_processed,
-                "total_detections": total_detections,
-                "unique_tracked_objects": len(unique_track_ids),
-                "hazards_created": len(created_hazards),
-                "fog_severity": overall_fog.fog_severity,
-                "fog_score": overall_fog.fog_score,
-                "is_real_inference": True,
-            },
+        if s3_service.enabled and temp_path:
+            s3_service.upload_file(
+                temp_path,
+                category="uploaded-videos",
+                session_id=session_id,
+                filename=file.filename or f"video{ext}",
+                content_type=file.content_type or "video/mp4",
+            )
+            for idx, af in enumerate(annotated_frames[:5]):
+                s3_service.upload_data_url_jpeg(
+                    af.image_base64,
+                    session_id=session_id,
+                    filename=f"keyframe_{idx + 1}_f{af.frame_index}.jpg",
+                )
+            s3_service.upload_json(
+                {
+                    "session_id": session_id,
+                    "filename": file.filename or "uploaded-video",
+                    "frames_processed": frames_processed,
+                    "total_detections": total_detections,
+                    "unique_tracked_objects": len(unique_track_ids),
+                    "overall_fog": overall_fog.model_dump(mode="json"),
+                    "class_summaries": [c.model_dump(mode="json") for c in class_summaries],
+                    "hazards_created": [h.hazard_id for h in created_hazards],
+                },
+                session_id=session_id,
+                filename="detection_summary.json",
+            )
+
+        cloudwatch_service.record_detection_metrics(
+            mode="video",
+            inference_ms=total_inference_ms,
+            detections_count=total_detections,
+            fog_score=overall_fog.fog_score,
+            hazards_created=len(created_hazards),
         )
+
+        detection_event_payload = {
+            "session_id": session_id,
+            "filename": file.filename or "uploaded-video",
+            "frames_processed": frames_processed,
+            "total_detections": total_detections,
+            "unique_tracked_objects": len(unique_track_ids),
+            "hazards_created": len(created_hazards),
+            "fog_severity": overall_fog.fog_severity,
+            "fog_score": overall_fog.fog_score,
+            "is_real_inference": True,
+        }
+        await manager.broadcast_json("detection_completed", detection_event_payload)
+        iot_service.publish_event("detections/summary", "detection_completed", detection_event_payload)
 
         return VideoProcessingResponse(
             session_id=session_id,

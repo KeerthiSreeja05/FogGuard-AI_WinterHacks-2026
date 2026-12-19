@@ -13,6 +13,8 @@ from app.schemas.hazard import (
     TrustNetworkResponse,
 )
 from app.services import hazard_service
+from app.services.cloudwatch_service import cloudwatch_service
+from app.services.iot_service import iot_service
 from app.websocket.manager import manager
 
 router = APIRouter(prefix="/api", tags=["Hazards & Trust Network"])
@@ -21,6 +23,16 @@ router = APIRouter(prefix="/api", tags=["Hazards & Trust Network"])
 async def _broadcast_events(events: list[tuple[str, dict]]) -> None:
     for event_name, payload in events:
         await manager.broadcast_json(event_name, payload)
+        subtopic = "hazards/alerts" if event_name == "hazard_warning" else "hazards/events"
+        iot_service.publish_event(subtopic, event_name, payload)
+        if cloudwatch_service.enabled:
+            trust_score = int(payload.get("trust_score", 0) or 0)
+            risk_level = int(payload.get("risk_level", 0) or 0)
+            cloudwatch_service.record_hazard_event(
+                event_type=event_name,
+                trust_score=trust_score,
+                risk_level=risk_level,
+            )
 
 
 @router.get("/hazards", response_model=list[HazardResponse])

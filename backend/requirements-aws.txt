@@ -1,0 +1,5 @@
+# Optional AWS cloud integration & RDS PostgreSQL dependencies
+# Install alongside requirements.txt for AWS deployments:
+#   pip install -r requirements.txt -r requirements-aws.txt
+boto3>=1.35.0,<2.0.0
+psycopg2-binary>=2.9.9,<3.0.0

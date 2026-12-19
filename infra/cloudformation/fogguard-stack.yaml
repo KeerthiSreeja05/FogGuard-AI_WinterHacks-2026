@@ -1,0 +1,284 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  FogGuard AI AWS Infrastructure (Winter Hacks 2026) - Provisions EC2 backend host,
+  Amazon S3 media bucket, Amazon RDS PostgreSQL database, CloudWatch Logs/Alarms,
+  and least-privilege IAM role with S3, CloudWatch, and optional AWS IoT Core publish access.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: fogguard-ai
+    Description: Prefix for resource names and tags.
+
+  InstanceType:
+    Type: String
+    Default: t3.medium
+    AllowedValues: [t3.small, t3.medium, t3.large, c6i.large, g4dn.xlarge]
+    Description: EC2 instance type for FastAPI + YOLOv8n inference (t3.medium recommended for CPU demo).
+
+  KeyPairName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Existing EC2 Key Pair name for SSH access.
+
+  AllowedSshCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR allowed for SSH access (restrict to your IP/32 in production).
+
+  DbUsername:
+    Type: String
+    Default: fogguard
+    NoEcho: false
+
+  DbPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Master password for RDS PostgreSQL (minimum 8 characters).
+
+  DbInstanceClass:
+    Type: String
+    Default: db.t3.micro
+    AllowedValues: [db.t3.micro, db.t3.small, db.t4g.micro]
+
+  RepoUrl:
+    Type: String
+    Default: https://github.com/YOUR_ORG/FogGuard-AI_WinterHacks-2026.git
+    Description: Git repository URL cloned onto EC2 during bootstrap.
+
+Resources:
+  # ------------------------------------------------------------------
+  # Amazon S3 Bucket for uploaded road videos, keyframes & JSON results
+  # ------------------------------------------------------------------
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${ProjectName}-media-${AWS::AccountId}-${AWS::Region}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireRawVideosAfter30Days
+            Status: Enabled
+            Prefix: fogguard/uploaded-videos/
+            ExpirationInDays: 30
+          - Id: ExpireAnnotatedFramesAfter30Days
+            Status: Enabled
+            Prefix: fogguard/annotated-frames/
+            ExpirationInDays: 30
+
+  # ------------------------------------------------------------------
+  # Amazon CloudWatch Log Group & Alarms
+  # ------------------------------------------------------------------
+  BackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${ProjectName}/backend"
+      RetentionInDays: 14
+
+  # ------------------------------------------------------------------
+  # IAM Role & Instance Profile (Least Privilege)
+  # ------------------------------------------------------------------
+  BackendRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-ec2-role-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: FogGuardBackendAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: S3MediaReadWrite
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt MediaBucket.Arn
+                  - !Sub "${MediaBucket.Arn}/*"
+              - Sid: CloudWatchLogsAndMetrics
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                  - cloudwatch:PutMetricData
+                Resource: "*"
+              - Sid: IoTCorePublish
+                Effect: Allow
+                Action:
+                  - iot:Publish
+                  - iot:DescribeEndpoint
+                Resource: !Sub "arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/fogguard/*"
+
+  BackendInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref BackendRole
+
+  # ------------------------------------------------------------------
+  # Security Groups
+  # ------------------------------------------------------------------
+  AppSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: FogGuard AI EC2 backend & reverse proxy security group
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AllowedSshCidr
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 8000
+          ToPort: 8000
+          CidrIp: 0.0.0.0/0
+
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: FogGuard AI RDS PostgreSQL security group (app SG only)
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref AppSecurityGroup
+
+  # ------------------------------------------------------------------
+  # Amazon RDS PostgreSQL Instance
+  # ------------------------------------------------------------------
+  FogGuardDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Sub "${ProjectName}-postgres"
+      Engine: postgres
+      EngineVersion: "16"
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      DBName: fogguard
+      MasterUsername: !Ref DbUsername
+      MasterUserPassword: !Ref DbPassword
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 7
+      VPCSecurityGroups:
+        - !GetAtt DbSecurityGroup.GroupId
+
+  # ------------------------------------------------------------------
+  # Amazon EC2 Backend Instance (Docker Compose host)
+  # ------------------------------------------------------------------
+  BackendInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: FogGuardDatabase
+    Properties:
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref KeyPairName
+      IamInstanceProfile: !Ref BackendInstanceProfile
+      SecurityGroupIds:
+        - !GetAtt AppSecurityGroup.GroupId
+      ImageId: !Sub "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}"
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: 30
+            VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Sub "${ProjectName}-backend"
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y docker git
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -SL "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64" \
+            -o /usr/local/lib/docker/cli-plugins/docker-compose
+          chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+
+          cat <<EOF > /opt/fogguard.env
+          ENVIRONMENT=production
+          AWS_ENABLED=true
+          AWS_REGION=${AWS::Region}
+          S3_ENABLED=true
+          S3_BUCKET_NAME=${MediaBucket}
+          S3_KEY_PREFIX=fogguard
+          CLOUDWATCH_ENABLED=true
+          CLOUDWATCH_NAMESPACE=FogGuardAI
+          CLOUDWATCH_LOG_GROUP=/${ProjectName}/backend
+          AWS_IOT_ENABLED=false
+          DATABASE_URL=postgresql://${DbUsername}:${DbPassword}@${FogGuardDatabase.Endpoint.Address}:${FogGuardDatabase.Endpoint.Port}/fogguard
+          CORS_ORIGINS=*
+          EOF
+          chmod 600 /opt/fogguard.env
+
+  HighCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: FogGuard AI EC2 backend CPU utilization > 80%
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref BackendInstance
+
+Outputs:
+  MediaBucketName:
+    Description: Amazon S3 bucket storing road videos, annotated frames, and detection JSON.
+    Value: !Ref MediaBucket
+
+  RdsEndpoint:
+    Description: Amazon RDS PostgreSQL endpoint address.
+    Value: !GetAtt FogGuardDatabase.Endpoint.Address
+
+  BackendPublicIp:
+    Description: Public IP of the FogGuard AI EC2 host.
+    Value: !GetAtt BackendInstance.PublicIp
+
+  BackendHealthUrl:
+    Description: FastAPI health check URL.
+    Value: !Sub "http://${BackendInstance.PublicIp}:8000/api/health"
+
+  WebSocketUrl:
+    Description: Live WebSocket URL (put behind HTTPS/TLS ALB or Nginx for wss://).
+    Value: !Sub "ws://${BackendInstance.PublicIp}:8000/ws/live"
+
+  CloudWatchLogGroupName:
+    Description: CloudWatch log group for backend logs.
+    Value: !Ref BackendLogGroup
