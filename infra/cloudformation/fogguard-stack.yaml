@@ -12,9 +12,9 @@ Parameters:
 
   InstanceType:
     Type: String
-    Default: t3.medium
-    AllowedValues: [t3.small, t3.medium, t3.large, c6i.large, g4dn.xlarge]
-    Description: EC2 instance type for FastAPI + YOLOv8n inference (t3.medium recommended for CPU demo).
+    Default: t3.micro
+    AllowedValues: [t2.micro, t3.micro, t3.small, t3.medium, t3.large, c6i.large, g4dn.xlarge]
+    Description: EC2 instance type for FastAPI + YOLOv8n inference (t3.micro is Free Tier eligible).
 
   KeyPairName:
     Type: AWS::EC2::KeyPair::KeyName
@@ -169,7 +169,7 @@ Resources:
         - IpProtocol: tcp
           FromPort: 5432
           ToPort: 5432
-          SourceSecurityGroupId: !Ref AppSecurityGroup
+          SourceSecurityGroupId: !GetAtt AppSecurityGroup.GroupId
 
   # ------------------------------------------------------------------
   # Amazon RDS PostgreSQL Instance
@@ -188,7 +188,7 @@ Resources:
       MasterUsername: !Ref DbUsername
       MasterUserPassword: !Ref DbPassword
       PubliclyAccessible: false
-      BackupRetentionPeriod: 7
+      BackupRetentionPeriod: 0
       VPCSecurityGroups:
         - !GetAtt DbSecurityGroup.GroupId
 
@@ -221,6 +221,13 @@ Resources:
           dnf install -y docker git
           systemctl enable --now docker
           usermod -aG docker ec2-user
+
+          # Add 2GB swap for Docker builds & YOLOv8n CPU inference on Free Tier instances
+          fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+          echo '/swapfile swap swap defaults 0 0' >> /etc/fstab
 
           mkdir -p /usr/local/lib/docker/cli-plugins
           curl -SL "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64" \
