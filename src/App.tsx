@@ -5,6 +5,8 @@ import {
   ArrowUpRight,
   Bell,
   CalendarDays,
+  Camera,
+  CameraOff,
   CarFront,
   Check,
   ChevronDown,
@@ -16,6 +18,7 @@ import {
   Focus,
   History,
   Layers,
+  Lock,
   Map as MapIcon,
   MapPin,
   Maximize,
@@ -27,8 +30,10 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Search,
   ShieldCheck,
+  Square,
   TriangleAlert,
   Upload,
   Volume2,
@@ -73,11 +78,21 @@ import {
   type BackendTrustNetwork,
   type BackendVehicle,
   type BackendVisibility,
+  type FogAnalysisResult,
+  type FrameAnalysisResponse,
   type UiFleetVehicle,
   type UiHazardEvent,
   type VideoProcessingResponse,
   type VisibilityAnalyzeResponse,
 } from "./services/api";
+
+type DetectionMode = "idle" | "camera" | "video" | "simulation";
+const detectionModeLabel: Record<DetectionMode, string> = {
+  idle: "Idle",
+  camera: "Live Camera",
+  video: "Uploaded Video",
+  simulation: "Simulation",
+};
 
 type Action = (i: number) => void;
 const routes = [
@@ -1277,12 +1292,84 @@ function Fleet({
   );
 }
 function Scene({ street = false, trajectory = false }: { street?: boolean; trajectory?: boolean }) {
-  if (street)
-    return (
-      <div className="scene">
-        <img src="/street.webp" alt="Simulated foggy city street with a motorcyclist and pedestrian" />
-        {["Motorcycle", "Pedestrian"].map((s, i) => (
+  const src = street ? "/street.webp" : "/road.webp";
+  const alt = street
+    ? "Simulated foggy city street with a motorcyclist and pedestrian"
+    : "Simulated foggy highway with a deer crossing ahead";
+  const [imgState, setImgState] = useState<{ src: string; status: "loading" | "loaded" | "error" }>({
+    src,
+    status: "loading",
+  });
+  const imgRef = useRef<HTMLImageElement>(null);
+  const loaded = imgState.src === src && imgState.status === "loaded";
+  const failed = imgState.src === src && imgState.status === "error";
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete) {
+      setImgState({ src, status: el.naturalWidth > 0 ? "loaded" : "error" });
+    } else {
+      setImgState({ src, status: "loading" });
+    }
+  }, [src]);
+
+  return (
+    <div className="scene scene-sim">
+      <div className="scene-fallback" aria-hidden={loaded}>
+        <svg viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice" className="scene-fallback-svg">
+          <defs>
+            <linearGradient id={street ? "skyStreet" : "skyRoad"} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#091527" />
+              <stop offset="48%" stopColor="#122742" />
+              <stop offset="72%" stopColor="#1a3452" />
+              <stop offset="100%" stopColor="#0a1626" />
+            </linearGradient>
+            <radialGradient id="fogGlow" cx="50%" cy="52%" r="48%">
+              <stop offset="0%" stopColor="#00d5ff" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#00d5ff" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <rect width="800" height="450" fill={street ? "url(#skyStreet)" : "url(#skyRoad)"} />
+          <rect width="800" height="450" fill="url(#fogGlow)" />
+          <polygon points="0,450 325,215 475,215 800,450" fill="#0d1b2e" stroke="#26405c" strokeWidth="1.5" />
+          <line x1="400" y1="215" x2="400" y2="450" stroke="#00d5ff" strokeOpacity="0.35" strokeWidth="2.5" strokeDasharray="18 16" />
+          <line x1="360" y1="215" x2="180" y2="450" stroke="#476a8c" strokeOpacity="0.35" strokeWidth="1.5" />
+          <line x1="440" y1="215" x2="620" y2="450" stroke="#476a8c" strokeOpacity="0.35" strokeWidth="1.5" />
+          {street ? (
+            <>
+              <rect x="45" y="130" width="110" height="150" rx="4" fill="#0c1c30" stroke="#1f354e" />
+              <rect x="165" y="160" width="75" height="110" rx="4" fill="#0e2036" stroke="#1f354e" />
+              <rect x="570" y="145" width="90" height="130" rx="4" fill="#0e2036" stroke="#1f354e" />
+              <rect x="670" y="115" width="100" height="175" rx="4" fill="#0c1c30" stroke="#1f354e" />
+            </>
+          ) : (
+            <>
+              <path d="M0 245 Q130 190 250 230 T510 218 T800 240 L800 280 L0 280 Z" fill="#0f2338" opacity="0.65" />
+              <ellipse cx="400" cy="235" rx="340" ry="38" fill="#8bb4d6" opacity="0.09" />
+              <ellipse cx="400" cy="255" rx="390" ry="28" fill="#a7cce8" opacity="0.07" />
+            </>
+          )}
+        </svg>
+        <div className="scene-fallback-badge">
+          {failed
+            ? "Simulation placeholder · Preview asset unavailable (Git LFS asset not fetched)"
+            : "Simulation preview · Illustrative scene"}
+        </div>
+      </div>
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        className="scene-photo"
+        style={{ opacity: loaded ? 1 : 0 }}
+        onLoad={() => setImgState({ src, status: "loaded" })}
+        onError={() => setImgState({ src, status: "error" })}
+      />
+      <span className="scene-mode-pill">SIMULATION · DEMO DATA</span>
+      {street ? (
+        ["Motorcycle", "Pedestrian"].map((s, i) => (
           <div
+            className="det-box"
             key={s}
             style={{
               left: i ? "58%" : "34%",
@@ -1293,45 +1380,45 @@ function Scene({ street = false, trajectory = false }: { street?: boolean; traje
             }}
           >
             <b style={{ background: i ? yellow : cyan, top: i ? -24 : "100%" }}>
-              {s} #{51 + i} · {i ? 97 : 93}%
+              {s} #{51 + i} · {i ? 97 : 93}% (sim)
             </b>
           </div>
-        ))}
-      </div>
-    );
-  return (
-    <div className="scene">
-      <img src="/road.webp" alt="Simulated foggy highway with a deer crossing ahead" />
-      {trajectory && (
-        <svg viewBox="0 0 100 56.25" className="roadline" fill="none" strokeWidth="0.5">
-          <path d="M60 48Q51 45 40 45H27" stroke={red} strokeDasharray="1 1" />
-          <path d="M30 43L27 45L30 47" stroke={red} />
-          <path d="M43 56L40 45" stroke={cyan} />
-          <circle cx="40" cy="45" r="2" stroke={yellow} />
-        </svg>
+        ))
+      ) : (
+        <>
+          {trajectory && (
+            <svg viewBox="0 0 100 56.25" className="roadline" fill="none" strokeWidth="0.5">
+              <path d="M60 48Q51 45 40 45H27" stroke={red} strokeDasharray="1 1" />
+              <path d="M30 43L27 45L30 47" stroke={red} />
+              <path d="M43 56L40 45" stroke={cyan} />
+              <circle cx="40" cy="45" r="2" stroke={yellow} />
+            </svg>
+          )}
+          {["Deer", "Car", "Truck"].map((s, i) => (
+            <div
+              className="det-box"
+              key={s}
+              style={{
+                left: [52, 27, 34][i] + "%",
+                top: [50, 55, 48][i] + "%",
+                width: [24, 8, 5][i] + "%",
+                height: [39, 11, 10][i] + "%",
+                color: i ? cyan : red,
+              }}
+            >
+              <b
+                style={{
+                  background: i ? cyan : red,
+                  top: i === 2 ? "auto" : i === 1 ? "100%" : -23,
+                  bottom: i === 2 ? "100%" : "auto",
+                }}
+              >
+                {s} #{41 + i} · {[98, 95, 89][i]}% (sim)
+              </b>
+            </div>
+          ))}
+        </>
       )}
-      {["Deer", "Car", "Truck"].map((s, i) => (
-        <div
-          key={s}
-          style={{
-            left: [52, 27, 34][i] + "%",
-            top: [50, 55, 48][i] + "%",
-            width: [24, 8, 5][i] + "%",
-            height: [39, 11, 10][i] + "%",
-            color: i ? cyan : red,
-          }}
-        >
-          <b
-            style={{
-              background: i ? cyan : red,
-              top: i === 2 ? "auto" : i === 1 ? "100%" : -23,
-              bottom: i === 2 ? "100%" : "auto",
-            }}
-          >
-            {s} #{41 + i} · {[98, 95, 89][i]}%
-          </b>
-        </div>
-      ))}
     </div>
   );
 }
@@ -1341,22 +1428,40 @@ const corridorPresets: Record<string, { label: string; mapX?: number; mapY?: num
   "I-405 North, Pearl District": { label: "I-405 North, Pearl District (Simulated corridor)", mapX: 28, mapY: 35, status: "simulated" },
   "I-5 South, South Waterfront": { label: "I-5 South, South Waterfront (Simulated corridor)", mapX: 55, mapY: 75, status: "simulated" },
 };
+function detectionCategoryColor(category: string): string {
+  if (category === "animal") return red;
+  if (category === "pedestrian") return yellow;
+  return cyan;
+}
+function fogBadgeColor(severity?: string): string {
+  if (severity === "Dense Fog") return red;
+  if (severity === "Moderate Fog") return yellow;
+  if (severity === "Light Fog") return blue;
+  return green;
+}
+type CameraState = "idle" | "starting" | "active" | "error" | "insecure" | "unsupported";
 function Detection({
   voice,
   toggle,
   backendConnected,
   assignedVehicle,
+  mode,
+  onModeChange,
   onAnalyzed,
+  onLiveFogAnalyzed,
   onInspectHazard,
 }: {
   voice: boolean;
   toggle: (message?: string) => void;
   backendConnected: boolean;
   assignedVehicle: string;
+  mode: DetectionMode;
+  onModeChange: (nextMode: DetectionMode) => void;
   onAnalyzed: (createdHazardId?: string) => void;
+  onLiveFogAnalyzed: (fogResult: FogAnalysisResult, sourceLabel: string) => void;
   onInspectHazard: (hazardId: string) => void;
 }) {
-  const [running, run] = useState(true),
+  const [simRunning, setSimRunning] = useState(true),
     [time, tick] = useState(Date.now()),
     [url, upload] = useState(""),
     [angle, change] = useState("Highway"),
@@ -1365,22 +1470,319 @@ function Detection({
     [videoResult, setVideoResult] = useState<VideoProcessingResponse | null>(null),
     [viewMode, setViewMode] = useState("Annotated frames"),
     [frameIdx, setFrameIdx] = useState(0),
-    [corridor, setCorridor] = useState("missing");
-  const street = angle === "City street";
+    [corridor, setCorridor] = useState("missing"),
+    [cameraState, setCameraState] = useState<CameraState>("idle"),
+    [cameraError, setCameraError] = useState(""),
+    [liveResult, setLiveResult] = useState<FrameAnalysisResponse | null>(null),
+    [liveInferenceError, setLiveInferenceError] = useState(""),
+    [liveFramesAnalyzed, setLiveFramesAnalyzed] = useState(0),
+    [emitCameraHazards, setEmitCameraHazards] = useState(false),
+    [lastFrameAt, setLastFrameAt] = useState<number | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loopIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<number | undefined>(undefined);
+  const firstFrameRef = useRef(true);
+  const backendConnectedRef = useRef(backendConnected);
+  const emitHazardsRef = useRef(emitCameraHazards);
+  const corridorRef = useRef(corridor);
+  const assignedVehicleRef = useRef(assignedVehicle);
+  const onAnalyzedRef = useRef(onAnalyzed);
+  const onLiveFogRef = useRef(onLiveFogAnalyzed);
+
   useEffect(() => {
-    if (!running || url) return;
+    backendConnectedRef.current = backendConnected;
+  }, [backendConnected]);
+  useEffect(() => {
+    emitHazardsRef.current = emitCameraHazards;
+  }, [emitCameraHazards]);
+  useEffect(() => {
+    corridorRef.current = corridor;
+  }, [corridor]);
+  useEffect(() => {
+    assignedVehicleRef.current = assignedVehicle;
+  }, [assignedVehicle]);
+  useEffect(() => {
+    onAnalyzedRef.current = onAnalyzed;
+  }, [onAnalyzed]);
+  useEffect(() => {
+    onLiveFogRef.current = onLiveFogAnalyzed;
+  }, [onLiveFogAnalyzed]);
+
+  const street = angle === "City street";
+  const isSecure = typeof window !== "undefined" ? window.isSecureContext : false;
+  const mediaApiAvailable =
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function");
+  const isHttpsBlocked = !isSecure;
+
+  useEffect(() => {
+    if (mode !== "simulation" || !simRunning) return;
     const t = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [running, url]);
+  }, [mode, simRunning]);
+
   useEffect(
     () => () => {
       if (url) URL.revokeObjectURL(url);
     },
     [url],
   );
+
+  const stopCameraTracks = () => {
+    loopIdRef.current += 1;
+    if (timerRef.current !== undefined) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = undefined;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraTracks();
+    };
+  }, []);
+
+  // Ensure the stream is attached whenever the <video> element mounts or camera becomes active
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current;
+      void el.play().catch(() => {});
+    }
+  }, [mode, cameraState]);
+
+  const scheduleNextFrame = (loopId: number, delayMs: number) => {
+    if (loopIdRef.current !== loopId) return;
+    timerRef.current = window.setTimeout(() => {
+      void analyzeNextFrame(loopId);
+    }, delayMs);
+  };
+
+  const analyzeNextFrame = async (loopId: number) => {
+    if (loopIdRef.current !== loopId) return;
+    const videoEl = videoRef.current;
+    if (!videoEl || !streamRef.current || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+      scheduleNextFrame(loopId, 250);
+      return;
+    }
+
+    if (!backendConnectedRef.current) {
+      setLiveInferenceError(
+        "Backend disconnected. Camera preview is active, but YOLOv8 detection requires the FastAPI server.",
+      );
+      scheduleNextFrame(loopId, 1500);
+      return;
+    }
+
+    const srcW = videoEl.videoWidth;
+    const srcH = videoEl.videoHeight;
+    const maxW = 640;
+    const scale = srcW > maxW ? maxW / srcW : 1;
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    if (!captureCanvasRef.current) {
+      captureCanvasRef.current = document.createElement("canvas");
+    }
+    const canvas = captureCanvasRef.current;
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      setLiveInferenceError("Could not acquire canvas context to capture camera frame.");
+      scheduleNextFrame(loopId, 1500);
+      return;
+    }
+    ctx.drawImage(videoEl, 0, 0, targetW, targetH);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", 0.78),
+    );
+    if (loopIdRef.current !== loopId) return;
+    if (!blob) {
+      setLiveInferenceError("Failed to encode webcam frame as JPEG.");
+      scheduleNextFrame(loopId, 1000);
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const requestTimeout = window.setTimeout(() => controller.abort(), 15000);
+
+    try {
+      const preset = corridorPresets[corridorRef.current] ?? corridorPresets.missing;
+      const shouldCreate = emitHazardsRef.current;
+      const isReset = firstFrameRef.current;
+      const result = await fogGuardApi.processFrame(blob, {
+        confidence: 0.25,
+        enableTracking: true,
+        resetTracker: isReset,
+        persistMedia: false,
+        includeAnnotated: false,
+        vehicleId: assignedVehicleRef.current,
+        location: preset.status === "missing" ? undefined : corridorRef.current,
+        locationStatus: preset.status,
+        mapX: preset.mapX,
+        mapY: preset.mapY,
+        createHazards: shouldCreate,
+        signal: controller.signal,
+      });
+      if (loopIdRef.current !== loopId) return;
+      firstFrameRef.current = false;
+      setLiveResult(result);
+      setLiveInferenceError("");
+      setLiveFramesAnalyzed((count) => count + 1);
+      setLastFrameAt(Date.now());
+      onLiveFogRef.current(result.fog, "Live camera frame");
+      if (result.created_hazards.length > 0) {
+        onAnalyzedRef.current(result.created_hazards[0].hazard_id);
+      }
+      scheduleNextFrame(loopId, 250);
+    } catch (err) {
+      if (loopIdRef.current !== loopId) return;
+      const aborted = err instanceof DOMException && err.name === "AbortError";
+      setLiveInferenceError(
+        aborted
+          ? "Detection request timed out waiting for the backend YOLOv8 server."
+          : err instanceof Error
+            ? err.message
+            : "Backend frame detection failed.",
+      );
+      scheduleNextFrame(loopId, 1500);
+    } finally {
+      window.clearTimeout(requestTimeout);
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  };
+
+  const startCamera = async () => {
+    stopCameraTracks();
+    upload("");
+    setVideoResult(null);
+    setUploadError("");
+    setProcessing(false);
+    setLiveResult(null);
+    setLiveInferenceError("");
+    setLiveFramesAnalyzed(0);
+    setLastFrameAt(null);
+    setCameraError("");
+    firstFrameRef.current = true;
+    onModeChange("camera");
+
+    if (!window.isSecureContext) {
+      setCameraState("insecure");
+      setCameraError(
+        `Webcam access is blocked by your browser because this page is served over plain HTTP (${window.location.origin}). Browsers require HTTPS (or localhost) for navigator.mediaDevices.getUserMedia().`,
+      );
+      return;
+    }
+
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+      setCameraState("unsupported");
+      setCameraError("This browser does not support live camera access (MediaDevices getUserMedia API unavailable).");
+      return;
+    }
+
+    setCameraState("starting");
+    const myLoopId = loopIdRef.current;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+
+      if (loopIdRef.current !== myLoopId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      const [videoTrack] = stream.getVideoTracks();
+      if (videoTrack) {
+        videoTrack.addEventListener("ended", () => {
+          if (loopIdRef.current === myLoopId) {
+            stopCameraTracks();
+            setCameraState("error");
+            setCameraError("Camera stream ended or device was disconnected.");
+            setLiveResult(null);
+          }
+        });
+      }
+
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+
+      setCameraState("active");
+      scheduleNextFrame(myLoopId, 200);
+    } catch (err) {
+      if (loopIdRef.current !== myLoopId) return;
+      const name = err instanceof DOMException ? err.name : "";
+      let message = "Unable to access camera.";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        message =
+          "Camera permission was denied. Allow camera access in your browser site settings, then click Restart Camera.";
+      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        message =
+          "No camera device was found on this system. Connect a webcam or use Upload Video / Simulation mode.";
+      } else if (name === "NotReadableError" || name === "TrackStartError") {
+        message =
+          "The camera is already in use by another application or browser tab. Close it and click Restart Camera.";
+      } else if (name === "OverconstrainedError") {
+        message = "Requested camera resolution is not supported by this device.";
+      } else if (name === "SecurityError") {
+        message = "Browser security policy blocked webcam access. Use HTTPS or localhost.";
+      } else if (err instanceof Error && err.message) {
+        message = err.message;
+      }
+      setCameraState(name === "SecurityError" ? "insecure" : "error");
+      setCameraError(message);
+    }
+  };
+
+  const stopCamera = () => {
+    stopCameraTracks();
+    setCameraState("idle");
+    setCameraError("");
+    setLiveResult(null);
+    setLiveInferenceError("");
+    setLiveFramesAnalyzed(0);
+    setLastFrameAt(null);
+    onModeChange("idle");
+  };
+
   const handleUpload = async (file: File) => {
+    stopCameraTracks();
+    setCameraState("idle");
+    setCameraError("");
+    setLiveResult(null);
+    setLiveInferenceError("");
     const objectUrl = URL.createObjectURL(file);
     upload(objectUrl);
+    onModeChange("video");
     setUploadError("");
     setVideoResult(null);
     setFrameIdx(0);
@@ -1407,63 +1809,160 @@ function Detection({
       setProcessing(false);
     }
   };
-  const resetToSimulation = () => {
+
+  const openSimulation = () => {
+    stopCameraTracks();
+    setCameraState("idle");
+    setCameraError("");
+    setLiveResult(null);
+    setLiveInferenceError("");
     upload("");
     setVideoResult(null);
     setUploadError("");
     setProcessing(false);
+    onModeChange("simulation");
   };
+
+  const exitToIdle = () => {
+    stopCameraTracks();
+    setCameraState("idle");
+    setCameraError("");
+    setLiveResult(null);
+    setLiveInferenceError("");
+    setLiveFramesAnalyzed(0);
+    setLastFrameAt(null);
+    upload("");
+    setVideoResult(null);
+    setUploadError("");
+    setProcessing(false);
+    onModeChange("idle");
+  };
+
   const currentFrame = videoResult?.annotated_frames[frameIdx] ?? null;
-  const fogSeverity = videoResult?.overall_fog.fog_severity;
-  const fogColor =
-    fogSeverity === "Dense Fog"
-      ? red
-      : fogSeverity === "Moderate Fog"
-        ? yellow
-        : fogSeverity === "Light Fog"
-          ? blue
-          : green;
+  const headerTitle =
+    mode === "camera"
+      ? `Live Camera · ${assignedVehicle}`
+      : mode === "video"
+        ? videoResult?.filename ?? "Uploaded road video"
+        : mode === "simulation"
+          ? `Simulation Preview · ${assignedVehicle}`
+          : "Camera & Detection Console";
+
+  const statusBadge =
+    mode === "camera"
+      ? cameraState === "active"
+        ? liveInferenceError
+          ? { text: "Camera Live · API Issue", color: yellow }
+          : liveResult
+            ? { text: "Live Camera · YOLOv8", color: green }
+            : { text: "Camera Live · Connecting", color: cyan }
+        : cameraState === "starting"
+          ? { text: "Requesting Camera", color: cyan }
+          : cameraState === "insecure"
+            ? { text: "HTTPS Required", color: yellow }
+            : { text: "Camera Error", color: red }
+      : mode === "video"
+        ? processing
+          ? { text: "Processing YOLO + OpenCV", color: cyan }
+          : videoResult
+            ? { text: "YOLO + OpenCV Inference", color: green }
+            : uploadError
+              ? { text: "Inference Error", color: red }
+              : { text: "Local preview", color: yellow }
+        : mode === "simulation"
+          ? { text: simRunning ? "Simulation · Demo" : "Simulation Paused", color: yellow }
+          : { text: "Idle · No Source", color: blue };
+
   return (
     <div className="pair">
       <Card
-        title={url ? videoResult?.filename ?? "Uploaded road video" : "Front Camera · FG-101"}
-        icon={ScanIcon}
-        action={
-          <Badge
-            text={
-              processing
-                ? "Processing YOLO + OpenCV"
-                : videoResult
-                  ? "YOLO + OpenCV Inference"
-                  : uploadError
-                    ? "Inference Error"
-                    : url
-                      ? "Local preview"
-                      : running
-                        ? "Simulated"
-                        : "Paused"
-            }
-            color={
-              processing
-                ? cyan
-                : videoResult
-                  ? green
-                  : uploadError
-                    ? red
-                    : yellow
-            }
-          />
-        }
+        title={headerTitle}
+        icon={mode === "camera" && cameraState === "active" ? Camera : ScanIcon}
+        action={<Badge text={statusBadge.text} color={statusBadge.color} />}
       >
-        {!url && <Tabs items={["Highway", "City street"]} value={angle} set={change} />}
-        {url && videoResult && (
+        {mode === "simulation" && <Tabs items={["Highway", "City street"]} value={angle} set={change} />}
+        {mode === "video" && url && videoResult && (
           <Tabs
             items={["Annotated frames", "Original video"]}
             value={viewMode}
             set={setViewMode}
           />
         )}
-        {url ? (
+
+        {mode === "camera" ? (
+          cameraState === "active" ? (
+            <div className="camera-stage">
+              <div className="camera-frame-box">
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="live-video"
+                />
+                {liveResult &&
+                  liveResult.detections.map((d, idx) => {
+                    const color = detectionCategoryColor(d.category);
+                    const boxTop = d.bbox.y1_norm * 100;
+                    const labelInside = boxTop < 8;
+                    return (
+                      <div
+                        key={`${d.class_name}-${d.track_id ?? "u"}-${idx}`}
+                        className="det-box live-det-box"
+                        style={{
+                          left: `${d.bbox.x1_norm * 100}%`,
+                          top: `${boxTop}%`,
+                          width: `${Math.max(0.5, (d.bbox.x2_norm - d.bbox.x1_norm) * 100)}%`,
+                          height: `${Math.max(0.5, (d.bbox.y2_norm - d.bbox.y1_norm) * 100)}%`,
+                          color,
+                        }}
+                      >
+                        <b
+                          style={{
+                            background: color,
+                            top: labelInside ? 2 : -22,
+                          }}
+                        >
+                          {d.display_label}
+                          {d.track_id !== null ? ` #${d.track_id}` : ""} · {d.confidence_pct}%
+                        </b>
+                      </div>
+                    );
+                  })}
+                <span className="scene-mode-pill live-pill">
+                  {liveResult ? "LIVE CAMERA · REAL YOLOV8" : "LIVE CAMERA · AWAITING INFERENCE"}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="camera-placeholder">
+              {cameraState === "starting" ? (
+                <>
+                  <RefreshCw size={34} color={cyan} className="animate-spin" />
+                  <h3>Requesting webcam permission…</h3>
+                  <p>Allow camera access in the browser prompt to start real-time YOLOv8 detection.</p>
+                </>
+              ) : cameraState === "insecure" ? (
+                <>
+                  <Lock size={34} color={yellow} />
+                  <h3>HTTPS Required for Live Camera</h3>
+                  <p>{cameraError}</p>
+                  <p className="camera-hint">
+                    Use an HTTPS URL (CloudFront / ALB with ACM certificate / Nginx + Let&apos;s Encrypt) or open
+                    the app on <code>http://localhost</code>. You can still process real road videos below via{" "}
+                    <strong>Upload Video</strong>, or inspect the clearly labelled <strong>Simulation Mode</strong>.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <CameraOff size={34} color={red} />
+                  <h3>{cameraState === "unsupported" ? "Camera API Unavailable" : "Camera Not Connected"}</h3>
+                  <p>{cameraError || "Could not start the camera stream."}</p>
+                </>
+              )}
+            </div>
+          )
+        ) : mode === "video" && url ? (
           videoResult && viewMode === "Annotated frames" && currentFrame ? (
             <div className="scene">
               <img
@@ -1474,10 +1973,31 @@ function Detection({
           ) : (
             <video src={url} controls />
           )
-        ) : (
+        ) : mode === "simulation" ? (
           <Scene street={street} />
+        ) : (
+          <div className="camera-placeholder">
+            <Camera size={38} color={cyan} />
+            <h3>No Live Camera Connected</h3>
+            <p>
+              Start your webcam for real-time YOLOv8 + ByteTrack detection and OpenCV fog estimation, upload a
+              recorded road video, or open the clearly labelled simulation demo.
+            </p>
+            {isHttpsBlocked && (
+              <p className="camera-hint warning">
+                <Lock size={14} /> Current origin uses plain HTTP ({typeof window !== "undefined" ? window.location.origin : "http"}).
+                Browsers require HTTPS or <code>localhost</code> for live webcam access. Upload Video works over HTTP.
+              </p>
+            )}
+            {!isHttpsBlocked && !mediaApiAvailable && (
+              <p className="camera-hint warning">
+                MediaDevices camera API is not available in this browser.
+              </p>
+            )}
+          </div>
         )}
-        {url && videoResult && viewMode === "Annotated frames" && videoResult.annotated_frames.length > 1 && (
+
+        {mode === "video" && url && videoResult && viewMode === "Annotated frames" && videoResult.annotated_frames.length > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] px-5 py-3 text-xs text-[var(--muted)]">
             <span>
               Keyframe {frameIdx + 1} of {videoResult.annotated_frames.length} · Frame #
@@ -1504,11 +2024,12 @@ function Detection({
             </div>
           </div>
         )}
-        {backendConnected && (
+
+        {backendConnected && (mode === "camera" || mode === "video" || mode === "idle") && (
           <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] px-5 py-3 text-xs text-[var(--muted)]">
             <span>Reporter (simulated vehicle): <strong className="text-white">{assignedVehicle}</strong></span>
             <select
-              aria-label="Corridor context for uploaded video"
+              aria-label="Corridor context for detection"
               className="!m-0 !w-auto !py-1.5 !text-xs"
               value={corridor}
               disabled={processing}
@@ -1520,17 +2041,34 @@ function Detection({
                 </option>
               ))}
             </select>
+            {mode === "camera" && (
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                <input
+                  type="checkbox"
+                  className="!m-0 !w-4 !p-0 accent-cyan-400"
+                  checked={emitCameraHazards}
+                  onChange={(ev) => setEmitCameraHazards(ev.target.checked)}
+                />
+                Create hazard records from camera detections
+              </label>
+            )}
           </div>
         )}
+
         <div className="actions">
-          {!url && (
-            <button className="primary" onClick={() => run(!running)}>
-              {running ? <Pause /> : <Play />}
-              {running ? "Pause" : "Start"} Monitoring
+          {mode === "camera" && (cameraState === "active" || cameraState === "starting") ? (
+            <button className="danger-btn" onClick={stopCamera}>
+              <Square size={16} />
+              Stop Camera
+            </button>
+          ) : (
+            <button className="primary" onClick={() => void startCamera()}>
+              <Camera size={17} />
+              {mode === "camera" ? "Restart Camera" : "Start Camera"}
             </button>
           )}
           <label className="focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-current">
-            <Upload />
+            <Upload size={16} />
             {processing ? "Processing..." : "Upload Video"}
             <input
               className="sr-only"
@@ -1539,34 +2077,144 @@ function Detection({
               disabled={processing}
               onChange={(e) => {
                 const f = e.target.files?.[0];
+                e.currentTarget.value = "";
                 if (f) void handleUpload(f);
               }}
             />
           </label>
-          {url ? (
-            <button onClick={resetToSimulation}>Back to simulation</button>
+          {mode === "simulation" ? (
+            <>
+              <button onClick={() => setSimRunning(!simRunning)}>
+                {simRunning ? <Pause size={16} /> : <Play size={16} />}
+                {simRunning ? "Pause Demo" : "Resume Demo"}
+              </button>
+              <button
+                onClick={() => toggle(street ? "Demo alert. Pedestrian detected ahead." : undefined)}
+              >
+                {voice ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                {voice ? "Disable" : "Enable"} Alerts
+              </button>
+              <button onClick={exitToIdle}>Exit Simulation</button>
+            </>
+          ) : mode === "video" ? (
+            <button onClick={exitToIdle}>Close Video</button>
           ) : (
-            <button
-              onClick={() => toggle(street ? "Demo alert. Pedestrian detected ahead." : undefined)}
-            >
-              {voice ? <Volume2 /> : <VolumeX />}
-              {voice ? "Disable" : "Enable"} Alerts
-            </button>
+            <button onClick={openSimulation}>Simulation Mode</button>
           )}
         </div>
-        <p className="inset">
-          {processing
-            ? "Running frame-by-frame YOLOv8 object detection and OpenCV fog estimation on the backend..."
-            : uploadError
-              ? `Backend inference failed: ${uploadError}`
-              : videoResult
-                ? `Real inference (${videoResult.model_name} on ${videoResult.device.toUpperCase()}) · ${videoResult.frames_processed}/${videoResult.total_frames} frames analyzed in ${videoResult.total_inference_time_ms.toFixed(0)} ms (${videoResult.avg_frame_inference_ms.toFixed(1)} ms/frame)`
-                : url
-                  ? "Playback only. Backend is offline; detection and fog analysis require the FastAPI server."
-                  : `Simulated frame · ${clock(time)} · No live camera connected`}
+
+        <p className="inset text-xs">
+          {mode === "camera"
+            ? cameraState === "active"
+              ? liveInferenceError
+                ? `Camera active · Inference notice: ${liveInferenceError}`
+                : liveResult
+                  ? `Real live inference (${liveResult.model_name} on ${liveResult.device.toUpperCase()}) · ${liveFramesAnalyzed} frame(s) analyzed · Latest ${liveResult.inference_time_ms.toFixed(0)} ms${lastFrameAt ? ` · ${clock(lastFrameAt)}` : ""}`
+                  : "Camera stream active · Sending first frame to YOLOv8 backend…"
+              : cameraError || "Camera is not currently streaming."
+            : mode === "video"
+              ? processing
+                ? "Running frame-by-frame YOLOv8 object detection and OpenCV fog estimation on the backend..."
+                : uploadError
+                  ? `Backend inference failed: ${uploadError}`
+                  : videoResult
+                    ? `Real inference (${videoResult.model_name} on ${videoResult.device.toUpperCase()}) · ${videoResult.frames_processed}/${videoResult.total_frames} frames analyzed in ${videoResult.total_inference_time_ms.toFixed(0)} ms (${videoResult.avg_frame_inference_ms.toFixed(1)} ms/frame)`
+                    : "Playback only. Backend is disconnected; detection and fog analysis require the FastAPI server."
+              : mode === "simulation"
+                ? `SIMULATION MODE · Illustrative demo frame · ${clock(time)} · Not live camera data`
+                : "Idle · No camera connected. Click Start Camera or Upload Video to run real YOLOv8 inference."}
         </p>
       </Card>
-      {url ? (
+
+      {mode === "camera" ? (
+        <div className="stack">
+          <Card
+            title="Detected Objects"
+            icon={Eye}
+            action={
+              <Badge
+                text={
+                  cameraState !== "active"
+                    ? "Camera Off"
+                    : liveResult
+                      ? `${liveResult.total_detections} detected`
+                      : "Waiting"
+                }
+                color={cameraState === "active" && liveResult ? cyan : blue}
+              />
+            }
+          >
+            {cameraState !== "active" ? (
+              <p className="inset text-sm">
+                No active webcam stream. Resolve the camera notice above and click Start Camera, or use Upload Video.
+              </p>
+            ) : liveInferenceError && !liveResult ? (
+              <p className="inset text-sm text-[#ff9ca6]">{liveInferenceError}</p>
+            ) : !liveResult ? (
+              <p className="inset text-sm">Waiting for first analyzed frame from YOLOv8 backend…</p>
+            ) : liveResult.detections.length === 0 ? (
+              <p className="inset text-sm">
+                No supported road or animal objects detected in the latest analyzed frame (confidence ≥ 25%).
+              </p>
+            ) : (
+              <Rows
+                data={Object.fromEntries(
+                  liveResult.detections.map((d, idx) => [
+                    `${d.display_label}${d.track_id !== null ? ` #${d.track_id}` : ` (${idx + 1})`}`,
+                    `${d.confidence_pct}% · [${d.bbox.x1},${d.bbox.y1},${d.bbox.x2},${d.bbox.y2}]`,
+                  ]),
+                )}
+              />
+            )}
+            {liveResult && liveInferenceError && (
+              <p className="inset border-t border-[var(--line)] text-xs text-[#ffb547]">
+                Latest frame error (showing last successful frame): {liveInferenceError}
+              </p>
+            )}
+            <p className="inset border-t border-[var(--line)] text-xs">
+              Real COCO YOLOv8n + ByteTrack detections only. Pretrained COCO does not include deer, elk, or moose.
+            </p>
+          </Card>
+
+          <Card
+            title="Fog Intelligence"
+            icon={CloudFog}
+            action={
+              liveResult ? (
+                <Badge text={liveResult.fog.fog_severity} color={fogBadgeColor(liveResult.fog.fog_severity)} />
+              ) : (
+                <Badge text="Awaiting Frame" color={blue} />
+              )
+            }
+          >
+            {liveResult ? (
+              <>
+                <Rows
+                  data={{
+                    "Fog severity": liveResult.fog.fog_severity,
+                    "Fog score": `${liveResult.fog.fog_score}/100`,
+                    "Visibility index": `${liveResult.fog.visibility_index}/100 (image-based)`,
+                    "Distance in metres": "Not calibrated (webcam)",
+                    "RMS contrast": String(liveResult.fog.indicators.rms_contrast),
+                    "Edge sharpness": String(liveResult.fog.indicators.edge_sharpness),
+                    "Dark-channel haze": String(liveResult.fog.indicators.dark_channel_mean),
+                    ...(liveResult.fog.indicators.frame_delta !== null
+                      ? { "Frame delta": String(liveResult.fog.indicators.frame_delta) }
+                      : {}),
+                  }}
+                />
+                <p className="inset border-t border-[var(--line)] text-xs">
+                  {liveResult.fog.image_based_estimate} {liveResult.fog.explanation}
+                </p>
+              </>
+            ) : (
+              <p className="inset text-sm">
+                Fog analytics update only after an actual camera frame is analyzed by the backend OpenCV pipeline.
+              </p>
+            )}
+          </Card>
+        </div>
+      ) : mode === "video" && url ? (
         <div className="stack">
           <Card
             title="Detected Objects"
@@ -1645,7 +2293,7 @@ function Detection({
             <Card
               title="Fog Intelligence"
               icon={CloudFog}
-              action={<Badge text={videoResult.overall_fog.fog_severity} color={fogColor} />}
+              action={<Badge text={videoResult.overall_fog.fog_severity} color={fogBadgeColor(videoResult.overall_fog.fog_severity)} />}
             >
               <Rows
                 data={{
@@ -1664,27 +2312,53 @@ function Detection({
             </Card>
           )}
         </div>
-      ) : (
+      ) : mode === "simulation" ? (
         <div className="stack">
-          <Card title="Detected Objects" icon={Eye}>
+          <Card
+            title="Detected Objects (Simulated)"
+            icon={Eye}
+            action={<Badge text="Demo Data" color={yellow} />}
+          >
             <Rows
               data={
                 street
-                  ? { "Motorcycle #51": "93%", "Pedestrian #52": "97%" }
-                  : { "Animal · Deer #41": "98% · 24 m", "Car #42": "95%", "Truck #43": "89%" }
+                  ? { "Motorcycle #51 (sim)": "93%", "Pedestrian #52 (sim)": "97%" }
+                  : { "Animal · Deer #41 (sim)": "98% · 24 m", "Car #42 (sim)": "95%", "Truck #43 (sim)": "89%" }
               }
             />
+            <p className="inset border-t border-[var(--line)] text-xs">
+              These are static demo values for Simulation Mode only — not live camera or YOLOv8 detections.
+            </p>
           </Card>
-          <Card title="Fog Intelligence" icon={CloudFog}>
+          <Card
+            title="Fog Intelligence (Simulated)"
+            icon={CloudFog}
+            action={<Badge text="Simulated" color={yellow} />}
+          >
             <Rows
               data={{
-                Density: street ? "Moderate fog" : "Dense fog",
+                Density: street ? "Moderate fog (simulated)" : "Dense fog (simulated)",
                 Visibility: street ? "125 m (simulated)" : "85 m (simulated)",
                 "Collision risk": (
                   <Badge text={street ? "Medium" : "Critical"} color={street ? yellow : red} />
                 ),
               }}
             />
+          </Card>
+        </div>
+      ) : (
+        <div className="stack">
+          <Card title="Detected Objects" icon={Eye} action={<Badge text="Idle" color={blue} />}>
+            <p className="inset text-sm">
+              No active detection source. Click <strong>Start Camera</strong> to run live YOLOv8 + ByteTrack
+              inference, or <strong>Upload Video</strong> to analyze a road video clip.
+            </p>
+          </Card>
+          <Card title="Fog Intelligence" icon={CloudFog} action={<Badge text="No Data" color={blue} />}>
+            <p className="inset text-sm">
+              No analyzed frames yet. Fog metrics are only populated from real OpenCV frame analysis when a live
+              camera or uploaded video is active.
+            </p>
           </Card>
         </div>
       )}
@@ -1864,6 +2538,7 @@ export default function App() {
     [trustNetwork, setTrustNetwork] = useState<BackendTrustNetwork | null>(null),
     [backendConnected, setBackendConnected] = useState(false),
     [wsConnected, setWsConnected] = useState(false),
+    [detectionMode, setDetectionMode] = useState<DetectionMode>("idle"),
     [selectedHazardId, setSelectedHazardId] = useState(""),
     [liveWarning, setLiveWarning] = useState<string>("");
   const selectedHazardRef = useRef("");
@@ -2010,6 +2685,7 @@ export default function App() {
         socket.onclose = () => {
           if (!active) return;
           setWsConnected(false);
+          void refreshBackend();
           reconnectTimer = window.setTimeout(() => {
             if (active) {
               void refreshBackend();
@@ -2125,20 +2801,62 @@ export default function App() {
           })}
         </nav>
         <div className="sidefoot">
-          <div>
-            <Radio size={18} color={backendConnected ? green : cyan} />
-            <span>
-              {backendConnected ? "Backend Connected" : "Simulation Mode"}
-              <small>
-                {backendConnected
-                  ? wsConnected
-                    ? "FastAPI + WS live · Sim data"
-                    : "FastAPI REST · Sim data"
-                  : prefs[4]
-                    ? "Fallback demo active"
-                    : "Motion paused"}
-              </small>
-            </span>
+          <div
+            className="status-panel"
+            title={`Backend: ${backendConnected ? "Connected" : "Disconnected"} | WebSocket: ${wsConnected ? "Connected" : "Disconnected"} | Detection: ${detectionModeLabel[detectionMode]}`}
+          >
+            <Radio
+              size={18}
+              className="status-icon"
+              color={
+                detectionMode === "camera"
+                  ? cyan
+                  : backendConnected
+                    ? green
+                    : red
+              }
+            />
+            <div className="status-lines">
+              <div>
+                <span>Backend</span>
+                <strong style={{ color: backendConnected ? green : red }}>
+                  <i style={{ background: backendConnected ? green : red }} />
+                  {backendConnected ? "Connected" : "Disconnected"}
+                </strong>
+              </div>
+              <div>
+                <span>WebSocket</span>
+                <strong style={{ color: wsConnected ? green : yellow }}>
+                  <i style={{ background: wsConnected ? green : yellow }} />
+                  {wsConnected ? "Connected" : "Disconnected"}
+                </strong>
+              </div>
+              <div>
+                <span>Detection</span>
+                <strong
+                  style={{
+                    color:
+                      detectionMode === "camera" || detectionMode === "video"
+                        ? cyan
+                        : detectionMode === "simulation"
+                          ? yellow
+                          : "#93a5bf",
+                  }}
+                >
+                  <i
+                    style={{
+                      background:
+                        detectionMode === "camera" || detectionMode === "video"
+                          ? cyan
+                          : detectionMode === "simulation"
+                            ? yellow
+                            : "#627792",
+                    }}
+                  />
+                  {detectionModeLabel[detectionMode]}
+                </strong>
+              </div>
+            </div>
           </div>
           <button aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
             <ChevronsLeft />
@@ -2152,19 +2870,38 @@ export default function App() {
             <Menu />
           </button>
           <div className="health">
-            <i style={!backendConnected ? { color: yellow, boxShadow: "0 0 0 4px #ffb54714" } : undefined} />
-            {backendConnected ? "Backend Connected" : "Simulation Mode"}
+            <i
+              style={{
+                color: backendConnected ? green : red,
+                boxShadow: `0 0 0 4px ${backendConnected ? "#24d99a14" : "#ff536518"}`,
+              }}
+            />
+            Backend: {backendConnected ? "Connected" : "Disconnected"}
           </div>
           <span className="divider" />
-          <div className="live">
-            <Radio size={17} />
-            {backendConnected
-              ? wsConnected
-                ? "Live WS · Simulated Data"
-                : "REST API · Simulated Data"
-              : prefs[4]
-                ? "Simulation Fallback · Demo"
-                : "Snapshot"}
+          <div className="health">
+            <i
+              style={{
+                color: wsConnected ? green : yellow,
+                boxShadow: `0 0 0 4px ${wsConnected ? "#24d99a14" : "#ffb54714"}`,
+              }}
+            />
+            WS: {wsConnected ? "Connected" : "Disconnected"}
+          </div>
+          <span className="divider" />
+          <div
+            className="live"
+            style={{
+              color:
+                detectionMode === "camera" || detectionMode === "video"
+                  ? cyan
+                  : detectionMode === "simulation"
+                    ? yellow
+                    : "#93a5bf",
+            }}
+          >
+            <Radio size={16} />
+            Detection: {detectionModeLabel[detectionMode]}
           </div>
           <div className="spacer" />
           <div className="date">
@@ -2220,7 +2957,13 @@ export default function App() {
                 {page
                   ? [
                       "",
-                      "Simulated camera and object tracking",
+                      detectionMode === "camera"
+                        ? "Live webcam stream · Real YOLOv8 + ByteTrack + OpenCV inference"
+                        : detectionMode === "video"
+                          ? "Uploaded road video · Real YOLOv8 + ByteTrack + OpenCV inference"
+                          : detectionMode === "simulation"
+                            ? "Simulation mode · Illustrative demo data only (no live camera connected)"
+                            : "Idle · Connect a live camera, upload a road video, or open simulation mode",
                       "Simulated road conditions · Portland, OR",
                       "From independent observations to a verified driver warning.",
                       "Simulated fleet telemetry and hazard exposure",
@@ -2312,6 +3055,23 @@ export default function App() {
                 toggle={(message) => toggle(1, message)}
                 backendConnected={backendConnected}
                 assignedVehicle={car}
+                mode={detectionMode}
+                onModeChange={setDetectionMode}
+                onLiveFogAnalyzed={(fogResult, sourceLabel) => {
+                  setVisibilityAnalysis({
+                    has_analyzed_media: true,
+                    source: "live_camera_analysis",
+                    filename: sourceLabel,
+                    is_calibrated_meters: false,
+                    fog_severity: fogResult.fog_severity,
+                    fog_score: fogResult.fog_score,
+                    visibility_index: fogResult.visibility_index,
+                    image_based_estimate: fogResult.image_based_estimate,
+                    indicators: fogResult.indicators,
+                    explanation: fogResult.explanation,
+                    analyzed_at: new Date().toISOString(),
+                  });
+                }}
                 onAnalyzed={(createdHazardId) => {
                   if (createdHazardId) setSelectedHazardId(createdHazardId);
                   Promise.all([

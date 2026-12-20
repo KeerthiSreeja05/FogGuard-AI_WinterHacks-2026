@@ -80,6 +80,10 @@ def get_detection_status() -> DetectionStatusResponse:
 async def process_frame(
     file: UploadFile = File(...),
     confidence: float = Query(default=0.25, ge=0.05, le=0.95),
+    enable_tracking: bool = Query(default=False),
+    reset_tracker: bool = Query(default=False),
+    persist_media: bool = Query(default=True),
+    include_annotated: bool = Query(default=True),
     vehicle_id: str = Query(default="FG-101", min_length=2, max_length=32),
     location: str | None = Query(default=None, max_length=160),
     location_status: Literal["provided", "simulated", "missing"] | None = Query(default=None),
@@ -88,7 +92,7 @@ async def process_frame(
     create_hazards: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> FrameAnalysisResponse:
-    """Run YOLOv8 detection and OpenCV fog analysis on an uploaded road image frame."""
+    """Run YOLOv8 detection (optional ByteTrack) and OpenCV fog analysis on a road or live camera frame."""
     _validate_extension(file.filename, ALLOWED_IMAGE_EXTENSIONS)
     if file.content_type and not (
         file.content_type.startswith("image/") or file.content_type == "application/octet-stream"
@@ -115,10 +119,26 @@ async def process_frame(
             detail="Could not decode image file.",
         )
 
+    if reset_tracker:
+        yolo_detector.reset_tracker()
+        fog_analyzer.set_last_camera_gray(None)
+
     session_id = _new_session_id()
-    detections, inference_ms = yolo_detector.detect_frame(frame_bgr, conf=confidence, track=False)
-    fog_result, _ = fog_analyzer.analyze_frame(frame_bgr)
-    fog_analyzer.record_latest_analysis(file.filename or "frame", fog_result)
+    detections, inference_ms = yolo_detector.detect_frame(
+        frame_bgr,
+        conf=confidence,
+        track=enable_tracking,
+    )
+    prev_gray = fog_analyzer.get_last_camera_gray() if enable_tracking else None
+    fog_result, next_gray = fog_analyzer.analyze_frame(frame_bgr, prev_gray=prev_gray)
+    if enable_tracking:
+        fog_analyzer.set_last_camera_gray(next_gray)
+    analysis_source = "live_camera_analysis" if enable_tracking else "uploaded_media_analysis"
+    fog_analyzer.record_latest_analysis(
+        file.filename or ("live-camera" if enable_tracking else "frame"),
+        fog_result,
+        source=analysis_source,
+    )
 
     created_hazards = []
     if create_hazards and detections:
@@ -149,8 +169,12 @@ async def process_frame(
         )
         await _broadcast_events(ws_events)
 
-    annotated_b64 = yolo_detector.annotate_frame(frame_bgr, detections, fog_result)
-    if s3_service.enabled:
+    annotated_b64 = (
+        yolo_detector.annotate_frame(frame_bgr, detections, fog_result)
+        if include_annotated
+        else ""
+    )
+    if persist_media and s3_service.enabled:
         s3_service.upload_bytes(
             raw,
             category="uploaded-frames",
@@ -158,13 +182,14 @@ async def process_frame(
             filename=file.filename or "frame.jpg",
             content_type=file.content_type or "image/jpeg",
         )
-        s3_service.upload_data_url_jpeg(
-            annotated_b64,
-            session_id=session_id,
-            filename="annotated.jpg",
-        )
+        if annotated_b64:
+            s3_service.upload_data_url_jpeg(
+                annotated_b64,
+                session_id=session_id,
+                filename="annotated.jpg",
+            )
     cloudwatch_service.record_detection_metrics(
-        mode="frame",
+        mode="camera" if enable_tracking else "frame",
         inference_ms=inference_ms,
         detections_count=len(detections),
         fog_score=fog_result.fog_score,

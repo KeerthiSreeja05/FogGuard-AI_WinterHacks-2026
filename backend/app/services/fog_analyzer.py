@@ -21,6 +21,7 @@ from app.schemas.detection import (
 ANALYSIS_WIDTH = 640
 
 _latest_analysis: VisibilityAnalyzeResponse | None = None
+_last_camera_gray: np.ndarray | None = None
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
@@ -189,12 +190,28 @@ def aggregate_video_fog(frame_results: list[FogAnalysisResult]) -> FogAnalysisRe
     )
 
 
-def record_latest_analysis(filename: str, result: FogAnalysisResult) -> None:
-    """Persist the latest real image/video fog analysis in memory for /api/visibility/analyze."""
+def get_last_camera_gray() -> np.ndarray | None:
+    """Return the previous live camera grayscale frame for temporal frame-delta computation."""
+    return _last_camera_gray
+
+
+def set_last_camera_gray(gray: np.ndarray | None) -> None:
+    """Store (or clear) the latest live camera grayscale frame."""
+    global _last_camera_gray
+    _last_camera_gray = gray
+
+
+def record_latest_analysis(
+    filename: str,
+    result: FogAnalysisResult,
+    *,
+    source: str = "uploaded_media_analysis",
+) -> None:
+    """Persist the latest real image/video/camera fog analysis in memory for /api/visibility/analyze."""
     global _latest_analysis
     _latest_analysis = VisibilityAnalyzeResponse(
         has_analyzed_media=True,
-        source="uploaded_media_analysis",
+        source=source,
         filename=filename,
         is_calibrated_meters=False,
         fog_severity=result.fog_severity,

@@ -244,6 +244,22 @@ export interface ClassSummaryItem {
   avg_confidence: number;
 }
 
+export interface FrameAnalysisResponse {
+  session_id: string;
+  filename: string;
+  width: number;
+  height: number;
+  model_name: string;
+  device: string;
+  inference_time_ms: number;
+  total_detections: number;
+  detections: DetectionItem[];
+  fog: FogAnalysisResult;
+  annotated_image_base64: string;
+  created_hazards: BackendHazard[];
+  is_real_inference: boolean;
+}
+
 export interface VideoProcessingResponse {
   session_id: string;
   filename: string;
@@ -438,6 +454,21 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export interface ProcessFrameOptions {
+  confidence?: number;
+  enableTracking?: boolean;
+  resetTracker?: boolean;
+  persistMedia?: boolean;
+  includeAnnotated?: boolean;
+  vehicleId?: string;
+  location?: string;
+  locationStatus?: "provided" | "simulated" | "missing";
+  mapX?: number;
+  mapY?: number;
+  createHazards?: boolean;
+  signal?: AbortSignal;
+}
+
 export interface ProcessVideoOptions {
   vehicleId?: string;
   location?: string;
@@ -493,6 +524,40 @@ export const fogGuardApi = {
         body: JSON.stringify({ reviewed }),
       },
     ),
+  processFrame: async (blob: Blob, options?: ProcessFrameOptions): Promise<FrameAnalysisResponse> => {
+    const form = new FormData();
+    const filename = blob instanceof File ? blob.name : "camera-frame.jpg";
+    form.append("file", blob, filename);
+    const params = new URLSearchParams();
+    if (options?.confidence !== undefined) params.set("confidence", String(options.confidence));
+    if (options?.enableTracking !== undefined) params.set("enable_tracking", String(options.enableTracking));
+    if (options?.resetTracker !== undefined) params.set("reset_tracker", String(options.resetTracker));
+    if (options?.persistMedia !== undefined) params.set("persist_media", String(options.persistMedia));
+    if (options?.includeAnnotated !== undefined) params.set("include_annotated", String(options.includeAnnotated));
+    if (options?.vehicleId) params.set("vehicle_id", options.vehicleId);
+    if (options?.location) params.set("location", options.location);
+    if (options?.locationStatus) params.set("location_status", options.locationStatus);
+    if (options?.mapX !== undefined) params.set("map_x", String(options.mapX));
+    if (options?.mapY !== undefined) params.set("map_y", String(options.mapY));
+    if (options?.createHazards !== undefined) params.set("create_hazards", String(options.createHazards));
+    const qs = params.toString();
+    const res = await fetch(`${API_BASE_URL}/api/detection/process-frame${qs ? `?${qs}` : ""}`, {
+      method: "POST",
+      body: form,
+      signal: options?.signal ?? AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      let detail = `Frame detection failed (${res.status})`;
+      try {
+        const body = (await res.json()) as { detail?: string };
+        if (body.detail) detail = body.detail;
+      } catch {
+        // ignore JSON parse error
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as FrameAnalysisResponse;
+  },
   processVideo: async (file: File, options?: ProcessVideoOptions): Promise<VideoProcessingResponse> => {
     const form = new FormData();
     form.append("file", file);
