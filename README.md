@@ -34,15 +34,26 @@ The system aims to improve road awareness by providing timely hazard alerts and 
 
 FogGuard AI is designed to leverage AWS cloud services for scalable processing, storage, deployment, and real-time communication.
 
-**Planned AWS Services:**
+## ☁️ AWS Cloud Services
 
-- **Amazon EC2:** Host the FastAPI backend and AI processing services.
-- **Amazon S3:** Store uploaded road videos, detection results, and annotated frames.
-- **Amazon RDS:** Manage structured application data using a cloud-hosted database.
-- **Amazon CloudWatch:** Monitor application performance, logs, and system health.
-- **AWS IoT Core:** Enable secure communication between connected vehicles and the cloud, where applicable.
+FogGuard AI leverages AWS cloud infrastructure to support scalable deployment, data storage, application monitoring, and connected vehicle communication.
 
-*Note: AWS cloud integration and deployment are planned as part of the ongoing development.*
+| AWS Service | Purpose |
+|---|---|
+| **Amazon EC2** | Hosts the FastAPI backend, AI processing services, and frontend using Docker. |
+| **Amazon RDS (PostgreSQL)** | Provides managed relational database storage for application data. |
+| **Amazon S3** | Stores uploaded road videos, annotated frames, and detection results. |
+| **Amazon CloudWatch** | Monitors application logs, system performance, and CPU usage. |
+| **AWS IAM** | Manages secure permissions and access to AWS resources. |
+| **AWS Systems Manager (SSM)** | Supports EC2 instance management. |
+| **AWS IoT Core** | Planned optional MQTT-based communication for connected vehicle hazard alerts. |
+
+### AWS Architecture
+
+The application uses Amazon EC2 to host its containerized services, Amazon RDS for database management, and Amazon S3 for media storage. CloudWatch supports monitoring, while IAM and Systems Manager support infrastructure management.
+
+*Note: AWS IoT Core integration is optional and disabled by default. The actual deployment status of individual services depends on the deployed AWS configuration.*
+
 
 ## 🚀 Project Vision
 
